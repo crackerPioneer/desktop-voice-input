@@ -1,0 +1,61 @@
+{
+  "hotkey": "shift_r",
+  "secondary_hotkey": "alt_l+q",
+  "overlay_mode": "hide_on_paste",
+  "mode": "hold",
+  "vad_silence_sec": 1.3,
+  "vad_threshold_db": -38.0,
+  "min_record_sec": 0.35,
+  "max_record_sec": 45.0,
+  "hold_silence_timeout_sec": 8.0,
+  "backend": "local_qwen",
+  "local_qwen": {
+    "model_id": "Qwen/Qwen3-ASR-0.6B",
+    "device": "cuda",
+    "dtype": "bfloat16",
+    "language": null,
+    "preload_on_startup": true,
+    "auto_unload_minutes": 30
+  },
+  "game_mode": {
+    "strategy": "gpu_06b",
+    "other_vram_trigger_gb": 6.0,
+    "other_vram_release_gb": 4.0,
+    "free_vram_trigger_gb": 3.0,
+    "critical_free_vram_gb": 1.8,
+    "critical_recover_free_gb": 3.8,
+    "idle_unload_minutes": 15.0,
+    "recover_delay_sec": 30.0
+  },
+  "openai_api": {
+    "base_url": "https://api.groq.com/openai/v1",
+    "api_key": "",
+    "model": "whisper-large-v3-turbo",
+    "language": ""
+  },
+  "audio": {
+    "sample_rate": 48000,
+    "target_asr_rate": 16000,
+    "target_rms_dbfs": -16.0,
+    "max_gain_db": 18.0,
+    "trim_silence": true,
+    "beep_cues": true,
+    "use_wasapi_aec": true
+  },
+  "postprocess": {
+    "remove_fillers": true,
+    "use_glossary": true,
+    "llm_polish": {
+      "enabled": false,
+      "base_url": "",
+      "api_key": "",
+      "model": "gpt-4o-mini",
+      "min_chars": 20
+    }
+  },
+  "paste": {
+    "restore_clipboard": true,
+    "paste_delay_ms": 60,
+    "restore_delay_ms": 220
+  }
+}

@@ -1,0 +1,19 @@
+# Python & Virtualenv
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Personal config, glossary & runtime logs (local only)
+config.json
+glossary.json
+voice_input.log
+*.wav
+*.log
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

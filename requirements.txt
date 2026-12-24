@@ -1,0 +1,11 @@
+# Install PyTorch matching your GPU first, e.g. for NVIDIA CUDA 12.8 (RTX 50/40/30 series):
+#   pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu128
+
+qwen-asr>=0.0.6
+pynput>=1.8.0
+pystray>=0.19.5
+pillow>=10.0.0
+pypinyin>=0.53.0
+numpy>=1.26.0
+scipy>=1.11.0
+openai>=1.40.0
