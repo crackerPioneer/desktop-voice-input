@@ -15,7 +15,8 @@
     "dtype": "bfloat16",
     "language": null,
     "preload_on_startup": true,
-    "auto_unload_minutes": 30
+    "auto_unload_minutes": 30,
+    "idle_policy": "keep_small"
   },
   "game_mode": {
     "strategy": "gpu_06b",

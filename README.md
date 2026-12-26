@@ -12,7 +12,7 @@ Hold a global hotkey in **any app** (browser, IDE, chat, terminal, LLM UI) → s
 - **Phone-Grade Audio Preprocessing (`audio_engine.py`)**: Automatic leading/trailing silence trimming (VAD), utterance-level AGC loudness normalization (`-16 dBFS`) + soft-knee peak limiter, and anti-aliased 48 kHz → 16 kHz polyphase resampling.
 - **Local `Qwen3-ASR` + Switchable Cloud Backend (`asr_backends.py`)**:
   - One-click tray switching between **`Qwen3-ASR-0.6B`** (~1.5 GB VRAM, ~0.4s), **`Qwen3-ASR-1.7B`** (~3.9 GB VRAM, ~0.6s, high accuracy for code-switching & accented foreign speech), and **OpenAI-compatible Cloud API** (Groq / SiliconFlow / OpenAI).
-  - Offline-first SSD loading (`local_files_only=True`) and decoupled background transcription queue — **you can always record even while the model is still loading**.
+  - Offline-first SSD loading (`local_files_only=True`), **keep-warm idle step-down** (automatically steps `1.7B` down to always-warm `0.6B` when idle, serving wake-up speech instantly then silently restoring `1.7B`), and decoupled background transcription queue — **you can always record even while the model is still loading**.
 - **3-Tier Dynamic Game VRAM Saver (Zero CUDA Overhead via `nvml.dll`)**:
   - **Normal**: Keeps your main model (`1.7B`) warm.
   - **Game Light**: Detects fullscreen games or high external GPU VRAM usage → automatically downscales to warm `0.6B` (~1.5 GB) so chatting mid-game stays instant without reloading.

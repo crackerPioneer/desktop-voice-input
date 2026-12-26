@@ -91,7 +91,12 @@ AUTO_UNLOAD_OPTIONS = [
     (10, "10 分钟"),
     (30, "30 分钟（默认）"),
     (60, "60 分钟"),
-    (0, "永不自动释放"),
+    (0, "永不触发"),
+]
+
+IDLE_POLICY_OPTIONS = [
+    ("keep_small", "大模型闲置降级保底 0.6B（推荐 · 随时秒出）"),
+    ("unload_all", "闲置彻底腾空显存（0 MB）"),
 ]
 
 GAME_MODE_OPTIONS = [
@@ -187,6 +192,7 @@ class VoiceInputApp:
         self.mic_monitor = MicStatusMonitor(poll_interval_sec=1.0, on_change=self._on_mic_status_changed)
         self.gpu_monitor = GpuGameMonitor()
         self._game_tier = "normal"  # "normal" | "game_light" | "game_critical"
+        self._idle_downgraded = False
         self._game_calm_since: float | None = None
         self._critical_recover_since: float | None = None
 
@@ -530,6 +536,23 @@ class VoiceInputApp:
                         self.overlay.show_done(final_text, lat)
                     else:
                         self.overlay.show_info("剪贴板写入失败", "#ef4444", 1.8)
+
+                # If we served this first utterance quickly via idle-downgraded 0.6B, silently warm 1.7B back
+                if self._idle_downgraded and self._game_tier == "normal" and self._asr_q.empty():
+                    self._idle_downgraded = False
+
+                    def _restore_preferred():
+                        if self._game_tier != "normal" or self._recording:
+                            return
+                        self.backend.set_runtime_override(None, None)
+                        try:
+                            self.backend.load()
+                            log.info("Silently restored preferred model %s after wake-up", self.backend.short_name)
+                        except Exception:
+                            log.exception("Failed restoring preferred model after wake-up")
+                        self._refresh_tray_visual()
+
+                    threading.Thread(target=_restore_preferred, daemon=True).start()
             except Exception as e:
                 log.exception("Transcription pipeline error")
                 if not self._recording:
@@ -637,6 +660,7 @@ class VoiceInputApp:
         if target_tier == "normal":
             if self._game_tier != "normal":
                 self._game_tier = "normal"
+                self._idle_downgraded = False
                 self._game_calm_since = None
                 self._critical_recover_since = None
                 self.backend.set_runtime_override(None, None)
@@ -650,6 +674,7 @@ class VoiceInputApp:
             target_dev = "cpu" if strategy == "cpu_06b" else "cuda"
             prev = self._game_tier
             self._game_tier = "game_light"
+            self._idle_downgraded = False
             self._game_calm_since = None
             self._critical_recover_since = None
             self.backend.set_runtime_override("Qwen/Qwen3-ASR-0.6B", target_dev)
@@ -670,6 +695,7 @@ class VoiceInputApp:
         if target_tier == "game_critical":
             prev = self._game_tier
             self._game_tier = "game_critical"
+            self._idle_downgraded = False
             self._game_calm_since = None
             self._critical_recover_since = None
             # Release GPU 0.6B completely (0 MB VRAM); fallback to CPU 0.6B only if user speaks
@@ -753,11 +779,35 @@ class VoiceInputApp:
             elif self._game_tier != "normal":
                 self._transition_game_tier("normal", preload=False)
 
-            # 2. Idle release (15 min in game_light so gaming + chatting every few mins stays instant!)
-            idle_override = float(gm_cfg.get("idle_unload_minutes", 15.0)) if self._game_tier != "normal" else None
-            if not self._recording and not self._asr_busy and self.backend.maybe_unload_idle(override_minutes=idle_override):
-                log.info("Auto-released local model due to idle timeout (tier=%s)", self._game_tier)
-                self._refresh_tray_visual()
+            # 2. Idle policy: default "keep_small" steps down large model (1.7B) -> keeps 0.6B permanently warm!
+            idle_policy = (self.cfg.get("local_qwen") or {}).get("idle_policy", "keep_small")
+            if not self._recording and not self._asr_busy and not self.backend.is_loading:
+                if idle_policy == "keep_small":
+                    if self._game_tier == "normal" and self.cfg.get("backend") == "local_qwen":
+                        mins = float((self.cfg.get("local_qwen") or {}).get("auto_unload_minutes", 30) or 0)
+                        if (
+                            mins > 0
+                            and self.backend.is_loaded
+                            and self.backend.loaded_model_id != "Qwen/Qwen3-ASR-0.6B"
+                            and self.backend.idle_seconds() >= mins * 60.0
+                        ):
+                            self._idle_downgraded = True
+                            self.backend.set_runtime_override("Qwen/Qwen3-ASR-0.6B", "cuda")
+                            log.info(
+                                "Idle >= %.0fm on large model -> stepping down to keep lightweight 0.6B warm",
+                                mins,
+                            )
+                            try:
+                                self.backend.load()
+                            except Exception:
+                                log.exception("Failed warming lightweight 0.6B during idle step-down")
+                            self._refresh_tray_visual()
+                else:
+                    # Legacy "unload_all" policy: release VRAM completely to 0 MB after timeout
+                    idle_override = float(gm_cfg.get("idle_unload_minutes", 15.0)) if self._game_tier != "normal" else None
+                    if self.backend.maybe_unload_idle(override_minutes=idle_override):
+                        log.info("Auto-released local model due to idle timeout (tier=%s)", self._game_tier)
+                        self._refresh_tray_visual()
 
     def _preload_worker(self, show_banner: bool = True):
         if self.cfg.get("backend") == "local_qwen" and self.cfg["local_qwen"].get("preload_on_startup", True):
@@ -816,8 +866,14 @@ class VoiceInputApp:
 
         def select_local_model(model_id):
             def _cb(icon, item):
-                if self.cfg.get("backend") == "local_qwen" and self.cfg["local_qwen"].get("model_id") == model_id and self.backend.is_loaded:
+                if (
+                    self.cfg.get("backend") == "local_qwen"
+                    and self.cfg["local_qwen"].get("model_id") == model_id
+                    and self.backend.is_loaded
+                    and not self._idle_downgraded
+                ):
                     return
+                self._idle_downgraded = False
                 self.cfg["backend"] = "local_qwen"
                 self.cfg["local_qwen"]["model_id"] = model_id
                 self._save_config()
@@ -890,7 +946,15 @@ class VoiceInputApp:
                 self.cfg["local_qwen"]["auto_unload_minutes"] = mins_val
                 self._save_config()
                 icon.update_menu()
-                self.overlay.show_info(f"显存自动释放：{lbl}", "#38bdf8", 1.4)
+                self.overlay.show_info(f"闲置触发时间：{lbl}", "#38bdf8", 1.4)
+            return _cb
+
+        def set_idle_policy(pol_val, lbl):
+            def _cb(icon, item):
+                self.cfg["local_qwen"]["idle_policy"] = pol_val
+                self._save_config()
+                icon.update_menu()
+                self.overlay.show_info(f"闲置策略：{lbl.split('（')[0]}", "#38bdf8", 1.5)
             return _cb
 
         def set_game_mode(strat_val, lbl):
@@ -952,6 +1016,7 @@ class VoiceInputApp:
             icon.update_menu()
 
         def unload_vram(icon, item):
+            self._idle_downgraded = False
             self.backend.unload()
             self._refresh_tray_visual()
             self.overlay.show_info("显存已释放（下次说话自动恢复）", "#a1a1aa", 1.6)
@@ -1029,7 +1094,7 @@ class VoiceInputApp:
             tier_tag = {
                 "game_light": "[游戏轻量] ",
                 "game_critical": "[显存告急·0显存] ",
-            }.get(self._game_tier, "")
+            }.get(self._game_tier, "[闲置保底] " if self._idle_downgraded else "")
             st = "加载中" if self.backend.is_loading else ("已就绪" if self.backend.is_loaded else "已腾空显存")
             lat = f" · {self._last_latency:.2f}s" if self._last_latency > 0 else ""
             return f"{tier_tag}{self.backend.short_name} ({st}) · {self._lang_short_label()}{lat}"
@@ -1087,17 +1152,27 @@ class VoiceInputApp:
                 ),
             ),
             MenuItem(
-                "闲置自动释放显存",
+                "闲置显存管理",
                 Menu(
                     *[
                         MenuItem(
                             lbl,
+                            set_idle_policy(pv, lbl),
+                            checked=lambda _, p=pv: (self.cfg.get("local_qwen") or {}).get("idle_policy", "keep_small") == p,
+                            radio=True,
+                        )
+                        for pv, lbl in IDLE_POLICY_OPTIONS
+                    ],
+                    Menu.SEPARATOR,
+                    *[
+                        MenuItem(
+                            f"触发时间：{lbl}",
                             set_auto_unload(mins, lbl),
                             checked=lambda _, m=mins: int(self.cfg.get("local_qwen", {}).get("auto_unload_minutes", 30)) == m,
                             radio=True,
                         )
                         for mins, lbl in AUTO_UNLOAD_OPTIONS
-                    ]
+                    ],
                 ),
             ),
             MenuItem(

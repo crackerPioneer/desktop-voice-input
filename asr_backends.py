@@ -98,6 +98,15 @@ class LocalQwenASRBackend:
     def loaded_device(self) -> str | None:
         return self._loaded_device
 
+    @property
+    def loaded_model_id(self) -> str | None:
+        return self._loaded_model_id
+
+    def idle_seconds(self) -> float:
+        if self._model is None or self._last_used <= 0:
+            return 0.0
+        return max(0.0, time.monotonic() - self._last_used)
+
     def effective_target(self) -> tuple[str, str]:
         mid = self._override_model_id or self.cfg.get("model_id", "Qwen/Qwen3-ASR-0.6B")
         dev = self._override_device or self.cfg.get("device", "cuda")
@@ -289,6 +298,13 @@ class OpenAICompatibleASRBackend:
     @property
     def loaded_device(self) -> str | None:
         return "cloud"
+
+    @property
+    def loaded_model_id(self) -> str | None:
+        return None
+
+    def idle_seconds(self) -> float:
+        return 0.0
 
     @property
     def short_name(self) -> str:
